@@ -1,0 +1,14 @@
+{
+  "name": "batch-grouping-aggregator",
+  "version": "1.0.0",
+  "description": "字典编码批次的分组聚合算子：跨批次同文本同组、NULL/空串区分、幂等状态合并、整字典/按需解码代价对比",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server/server.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>批次分组聚合算子 · 字典解码策略核对台</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header>
+    <h1>批次分组聚合算子</h1>
+    <p class="subtitle">
+      字典编码批次 · 跨批次同文本同组 · NULL 与空串区分 · 幂等状态合并 · 整字典/按需解码代价对比
+    </p>
+    <div id="api-status" class="api-status">检查服务端 API…</div>
+  </header>
+
+  <main>
+    <!-- 左栏：会话与投递 -->
+    <section class="panel">
+      <h2>1 · 聚合会话（解码策略）</h2>
+      <div class="row">
+        <label>策略
+          <select id="strategy-select">
+            <option value="lazy" selected>lazy 按需转换（快路径）</option>
+            <option value="rowwise">rowwise 逐行（基准）</option>
+            <option value="full">full 整字典转换</option>
+          </select>
+        </label>
+        <button id="new-session-btn" class="primary">新建会话</button>
+      </div>
+      <div class="row">
+        <label>冲突策略
+          <select id="conflict-select">
+            <option value="throw" selected>throw 报错</option>
+            <option value="ignore">ignore 保留旧值</option>
+            <option value="replace">replace 替换</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="server-mode" /> 经服务端 API 投递</label>
+      </div>
+      <div id="sessions" class="sessions"></div>
+
+      <h2>2 · 投递字典批次</h2>
+      <div class="grid2">
+        <label>batchId <input id="in-batch-id" value="b1" /></label>
+        <label>随机种子 <input id="in-seed" type="number" value="1" /></label>
+        <label>行数 <input id="in-rows" type="number" value="200" min="0" /></label>
+        <label>实际用到的不同文本数 <input id="in-used" type="number" value="5" min="1" /></label>
+        <label>字典总槽位数（可远大于用量） <input id="in-dict-size" type="number" value="20000" min="1" /></label>
+        <label>NULL 行比例 <input id="in-null-ratio" type="number" value="0.1" min="0" max="1" step="0.05" /></label>
+        <label class="check"><input type="checkbox" id="in-measures" checked /> 生成度量列（SUM）</label>
+        <label class="check"><input type="checkbox" id="in-empty" checked /> 包含空字符串 ""</label>
+        <label>文本前缀 <input id="in-prefix" value="" placeholder="留空则各批次文本不同；填 shared- 制造重叠" /></label>
+      </div>
+      <div class="row wrap">
+        <button id="gen-btn" class="primary">生成批次预览</button>
+        <button id="submit-btn">提交到当前会话</button>
+        <button id="submit-dup-btn">重复提交（验证幂等）</button>
+        <button id="conflict-btn">同 id 改内容（验证冲突）</button>
+      </div>
+      <details>
+        <summary>手工编辑批次 JSON（dictionary / keys / measures；keys 中 null = SQL NULL）</summary>
+        <textarea id="batch-json" rows="10" spellcheck="false"></textarea>
+        <div class="row wrap">
+          <button id="apply-json-btn">应用编辑器内容</button>
+          <button id="sample-btn">填入示例（NULL/空串/跨批次同文本）</button>
+        </div>
+      </details>
+      <div id="batch-preview" class="preview muted">尚未生成批次</div>
+
+      <h2>3 · 中间状态合并</h2>
+      <div class="row wrap">
+        <button id="export-btn">导出当前会话状态</button>
+        <button id="merge-btn">把导出的状态合并进当前会话</button>
+        <button id="merge-twice-btn">再合并一次（验证不重复算）</button>
+      </div>
+      <textarea id="state-json" rows="6" placeholder="合并载荷（toState 输出）" spellcheck="false"></textarea>
+    </section>
+
+    <!-- 中栏：结果与代价 -->
+    <section class="panel">
+      <h2>4 · 分组结果核对</h2>
+      <div id="counters" class="counters"></div>
+      <div class="table-wrap">
+        <table id="groups-table">
+          <thead>
+            <tr><th>#</th><th>组键</th><th>类型</th><th>COUNT</th><th>SUM</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <h2>5 · 策略代价基准（同输入三策略交叉核对）</h2>
+      <div class="row wrap">
+        <label>每策略重复次数 <input id="bench-iters" type="number" value="3" min="1" max="20" style="width:5em" /></label>
+        <button id="bench-btn" class="primary">跑基准并核对一致性</button>
+        <span id="bench-verdict" class="verdict"></span>
+      </div>
+      <div class="table-wrap">
+        <table id="bench-table">
+          <thead>
+            <tr>
+              <th>策略</th><th>中位耗时 (ms)</th>
+              <th>字典槽位读取</th><th>全局驻留查找</th>
+              <th>命中 / 新建</th><th>NULL 行</th><th>组插入</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted small">
+        row = 逐行基准（无缓存）；lazy = 按需转换，每个实际槽位最多转换一次；
+        full = 先转换整字典（含永不使用的填充槽位）再扫行。三策略的分组结果必须逐组相同。
+      </p>
+    </section>
+
+    <!-- 右栏：日志 -->
+    <section class="panel">
+      <h2>操作日志</h2>
+      <div id="log" class="log"></div>
+      <div class="row"><button id="clear-log-btn">清空日志</button></div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
